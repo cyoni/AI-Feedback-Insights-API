@@ -1,6 +1,6 @@
 # Feedback Insights API
 
-A TypeScript API that turns product feedback into sentiment, feature requests, and an actionable insight. It stores submissions in SQLite and analyzes them in the background using OpenAI.
+Uses OpenAI to classify product feedback, identify feature requests, and suggest next steps.
 
 ## Demo
 
