@@ -8,17 +8,32 @@ Feedback Insights is a backend service for collecting and analyzing product feed
 
 ![POST /feedback returns feedback ID 1 with status RECEIVED](docs/demo/submit.png)
 
-With the API running, submit the sample feedback and list the results:
+**View the analysis.**
 
-```bash
-curl -fsS http://127.0.0.1:3000/feedback \
-  -H 'Content-Type: application/json' \
-  -d '{"content":"Our finance team exports invoices every month, but the CSV omits the tax amount. Please add a tax column so we can reconcile invoices without opening each one."}'
-
-curl -fsS http://127.0.0.1:3000/feedback
+```http
+GET /feedback
 ```
 
-Repeat the GET request until the item reaches `DONE`.
+**200 OK.** The completed submission appears with status `DONE`. This response was captured from the local API using a fixed analysis result.
+
+```json
+[
+  {
+    "id": 1,
+    "status": "DONE",
+    "analysis_result": {
+      "sentiment": "negative",
+      "feature_requests": [
+        {
+          "title": "Include tax amounts in invoice CSV exports",
+          "confidence": 0.99
+        }
+      ],
+      "actionable_insight": "Add a tax amount column to invoice CSV exports to support monthly reconciliation."
+    }
+  }
+]
+```
 
 ## Run locally
 
