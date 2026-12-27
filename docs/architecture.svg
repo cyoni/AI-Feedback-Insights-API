@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 310" role="img" aria-labelledby="title desc">
+  <title id="title">Feedback Insights API architecture</title>
+  <desc id="desc">The client submits and lists feedback through the HTTP API. The API saves feedback in SQLite and publishes its ID to Kafka. The consumer worker receives the job, calls OpenAI, and writes the result to the shared SQLite file.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#8ba9c3"/>
+    </marker>
+  </defs>
+  <rect width="960" height="310" rx="16" fill="#102334"/>
+  <g fill="#1b3449" stroke="#527492" stroke-width="1.5">
+    <rect x="25" y="62" width="120" height="58" rx="9"/>
+    <rect x="239" y="62" width="140" height="58" rx="9"/>
+    <rect x="487" y="62" width="170" height="58" rx="9"/>
+    <rect x="766" y="62" width="169" height="58" rx="9"/>
+    <rect x="487" y="222" width="170" height="58" rx="9"/>
+    <rect x="766" y="222" width="169" height="58" rx="9"/>
+  </g>
+  <g fill="none" stroke="#8ba9c3" stroke-width="2" marker-end="url(#arrow)">
+    <path d="M145 91H239"/>
+    <path d="M379 91H487"/>
+    <path d="M657 91H766"/>
+    <path d="M309 120V240H487"/>
+    <path d="M795 120V185H630V222"/>
+    <path d="M878 120V222"/>
+  </g>
+  <g fill="#f1f6fc" font-family="system-ui, sans-serif" text-anchor="middle" font-size="17" font-weight="600">
+    <text x="85" y="97">Client</text>
+    <text x="309" y="97">HTTP API</text>
+    <text x="572" y="87">Kafka</text>
+    <text x="850" y="97">Consumer worker</text>
+    <text x="572" y="247">SQLite</text>
+    <text x="850" y="257">OpenAI</text>
+  </g>
+  <g fill="#c0d6e9" font-family="system-ui, sans-serif" text-anchor="middle" font-size="13">
+    <text x="572" y="106">feedback.received</text>
+    <text x="572" y="266">Shared local file</text>
+    <text x="192" y="78">Submit or list</text>
+    <text x="433" y="78">Publish ID</text>
+    <text x="711" y="78">Deliver job</text>
+    <text x="398" y="228">Save or list feedback</text>
+    <text x="712" y="172">Load and save result</text>
+    <text x="915" y="172">Analyze</text>
+  </g>
+</svg>

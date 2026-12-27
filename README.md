@@ -6,15 +6,7 @@ Feedback Insights is a backend service for collecting and analyzing product feed
 
 The HTTP API and the Kafka consumer run as separate processes on the same host and share the SQLite file configured by `DATABASE_PATH`. Run one worker against this database and Kafka topic.
 
-```mermaid
-flowchart LR
-    Client["Client"] -->|"Submit or list feedback"| API["HTTP API"]
-    API -->|"Save feedback or read results"| DB[("SQLite · shared local file")]
-    API -->|"Publish feedback ID after saving"| Kafka["Kafka · feedback.received"]
-    Kafka -->|"Deliver analysis job"| Worker["Consumer worker"]
-    Worker -->|"Load feedback and save result"| DB
-    Worker -->|"Analyze feedback"| OpenAI["OpenAI"]
-```
+![Architecture diagram showing the HTTP API publishing feedback IDs to Kafka, the consumer calling OpenAI, and both processes sharing SQLite](docs/architecture.svg)
 
 The API returns `201 Created` after Kafka acknowledges a submission. The worker saves the analysis or failure before KafkaJS marks the message processed. If Kafka redelivers a completed job, the worker skips it.
 
