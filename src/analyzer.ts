@@ -1,29 +1,10 @@
 import OpenAI from "openai";
+import { zodTextFormat } from "openai/helpers/zod";
 import { getEncoding } from "js-tiktoken";
 import { AnalysisValidationError } from "./queue.js";
 import { analysisResultSchema, LlmAnalyzer } from "./types.js";
 
-const analysisJsonSchema = {
-  type: "object",
-  additionalProperties: false,
-  properties: {
-    sentiment: { type: "string", enum: ["positive", "neutral", "negative"] },
-    feature_requests: {
-      type: "array",
-      items: {
-        type: "object",
-        additionalProperties: false,
-        properties: {
-          title: { type: "string" },
-          confidence: { type: "number", minimum: 0, maximum: 1 }
-        },
-        required: ["title", "confidence"]
-      }
-    },
-    actionable_insight: { type: "string" }
-  },
-  required: ["sentiment", "feature_requests", "actionable_insight"]
-} as const;
+const analysisFormat = zodTextFormat(analysisResultSchema, "feedback_analysis");
 
 export class OpenAiLlmAnalyzer implements LlmAnalyzer {
   constructor(
@@ -34,7 +15,7 @@ export class OpenAiLlmAnalyzer implements LlmAnalyzer {
 
   async analyze(content: string) {
     const encoding = getEncoding("o200k_base");
-    const originalTokens = encoding.encode(content);
+    const originalTokens = encoding.encode(content, [], []);
     const analysisTokens = truncateTokens(originalTokens, this.maxAnalysisTokens, encoding);
     const analysisContent = encoding.decode(analysisTokens);
 
@@ -57,14 +38,7 @@ Return only the structured response. Do not include explanations, markdown, or a
         },
         { role: "user", content: analysisContent }
       ],
-      text: {
-        format: {
-          type: "json_schema",
-          name: "feedback_analysis",
-          strict: true,
-          schema: analysisJsonSchema
-        }
-      }
+      text: { format: analysisFormat }
     });
 
     const rawResponse = response.output_text;

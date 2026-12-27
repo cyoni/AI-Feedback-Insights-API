@@ -2,9 +2,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import request from "supertest";
-import { afterEach, describe, expect, it } from "vitest";
+import OpenAI from "openai";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { getEncoding } from "js-tiktoken";
-import { truncateTokens } from "./analyzer.js";
+import { OpenAiLlmAnalyzer, truncateTokens } from "./analyzer.js";
 import { assertTransition } from "./state-machine.js";
 import { createApp } from "./app.js";
 import { createDatabase, FeedbackRepository } from "./db.js";
@@ -48,12 +49,14 @@ describe("feedback API", () => {
     testDirectory = undefined;
   });
 
-  async function startApi(analyzer: FakeAnalyzer) {
+  async function startApi(analyzer: FakeAnalyzer, seed?: (repository: FeedbackRepository) => void) {
     testDirectory = mkdtempSync(join(tmpdir(), "feedback-api-test-"));
     const database = createDatabase(join(testDirectory, "feedback.sqlite"));
     closeDatabase = () => database.close();
     const repository = new FeedbackRepository(database);
     const queue = new AnalysisQueue(repository, analyzer);
+    seed?.(repository);
+    queue.recoverPending();
     app = createApp(repository, queue);
     return app;
   }
@@ -67,6 +70,29 @@ describe("feedback API", () => {
     }
     throw new Error(`Timed out waiting for status ${expected}`);
   }
+
+  it("resumes queued and interrupted feedback on startup", async () => {
+    const analyzer = new FakeAnalyzer();
+    await startApi(analyzer, (repository) => {
+      repository.create("Waiting feedback");
+      const interrupted = repository.create("Interrupted feedback");
+      repository.updateStatus(interrupted.id, "ANALYZING");
+
+      const failed = repository.create("Failed feedback");
+      repository.updateStatus(failed.id, "ANALYZING");
+      repository.saveFailure(failed.id, "previous failure");
+    });
+
+    await vi.waitFor(async () => {
+      const response = await request(app!).get("/feedback");
+      expect(response.body).toEqual(expect.arrayContaining([
+        expect.objectContaining({ content: "Waiting feedback", status: "DONE", attempt_count: 1 }),
+        expect.objectContaining({ content: "Interrupted feedback", status: "DONE", attempt_count: 1 }),
+        expect.objectContaining({ content: "Failed feedback", status: "FAILED", attempt_count: 1 })
+      ]));
+    });
+    expect(analyzer.calls).toBe(2);
+  });
 
   it("rejects empty feedback", async () => {
     await startApi(new FakeAnalyzer());
@@ -142,6 +168,21 @@ describe("feedback API", () => {
     expect(retryResponse.body.analysis_result).toBeNull();
     expect(retryResponse.body.status).toBe("RECEIVED");
     await waitForStatus("DONE");
+  });
+});
+
+describe("OpenAI analyzer", () => {
+  it("passes literal special-token text to the provider", async () => {
+    const client = new OpenAI({ apiKey: "test-key" });
+    const providerError = new Error("simulated provider error");
+    const create = vi.spyOn(client.responses, "create").mockRejectedValue(providerError);
+    const analyzer = new OpenAiLlmAnalyzer(client, "gpt-5-mini");
+    const content = "The interface displayed <|endoftext|>.";
+
+    await expect(analyzer.analyze(content)).rejects.toBe(providerError);
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      input: expect.arrayContaining([{ role: "user", content }])
+    }));
   });
 });
 

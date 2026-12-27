@@ -22,8 +22,10 @@ const queue = new AnalysisQueue(repository, analyzer);
 const app = createApp(repository, queue);
 const port = Number(process.env.PORT ?? 3000);
 
-const server = app.listen(port, () => {
-  console.log(`Feedback API listening on http://localhost:${port}`);
+const host = "127.0.0.1";
+const server = app.listen(port, host, () => {
+  queue.recoverPending();
+  console.log(`Feedback API listening on http://${host}:${port}`);
 });
 
 function shutdown() {

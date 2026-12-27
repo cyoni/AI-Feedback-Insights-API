@@ -1,111 +1,44 @@
 # Feedback Insights API
 
-A small backend service that persists user feedback and asynchronously analyzes it with the OpenAI Responses API.
+A TypeScript API that turns product feedback into sentiment, feature requests, and an actionable insight. It stores submissions in SQLite and analyzes them in the background using OpenAI.
 
-## Design decisions and tradeoffs
+## Demo
 
-These are conscious engineering tradeoffs for the three-hour timebox:
+Sample responses shown with selected fields.
 
-- SQLite provides simple, reliable persistence.
-- An in-process queue satisfies asynchronous processing without extra infrastructure.
-- Structured Outputs and Zod provide both schema guidance and runtime validation.
-- Raw AI output and validated analysis are stored separately for auditing.
-- Long feedback is tokenized and truncated to 75% from the beginning and 25% from the end; the original text is preserved.
+**Submit feedback.** The API saves the submission and returns `201 Created` while analysis is queued.
 
-The queue is not durable, so jobs can be lost on process restart. A production version could use a separate worker with Kafka, retry topics, and dead-letter handling.
+![POST /feedback returns feedback ID 1 with status RECEIVED](docs/demo/submit.png)
 
-## AI Collaboration Log
+**View the result.** The feedback list includes the structured analysis once the worker finishes.
 
-### Tools used
+![GET /feedback returns a completed result with neutral sentiment, a CSV export request, and an actionable insight](docs/demo/result.png)
 
-- Codex: planning, implementation, debugging, refactoring, and tests.
-- OpenAI Responses API with `gpt-5-mini`: runtime feedback analysis.
-- `js-tiktoken`: token counting and truncation.
-
-### Representative prompts
-
-These prompts were refined during development:
-
-1. According to the PDF, create a small TypeScript backend for the feedback task. First show me the desired architecture before implementing anything. Use SQLite, process the AI analysis in the background, and track each feedback item from received to done or failed.
-
-2. Check the code for bugs with timeouts, invalid AI responses, validation, retries, and status changes. Suggest only fixes that fit the three-hour assignment.
-
-3. Add a token limit for long feedback. Keep the original text, analyze the beginning and end if it is too long, save the token information, and add tests for it.
-
-### Future improvements
-
-With more time, I would replace the in-process queue with a durable worker service using Kafka, retry and dead-letter topics, stronger observability, and recovery for interrupted jobs.
-
-## API
-
-### Submit feedback
-
-```http
-POST /feedback
-Content-Type: application/json
-```
-
-Request body:
-
-```json
-{
-  "content": "The export feature is useful, but we need CSV support."
-}
-```
-
-The endpoint persists the feedback and returns immediately with status `RECEIVED`. LLM analysis runs asynchronously.
-
-### List feedback
-
-```http
-GET /feedback
-```
-
-Each item includes its status, timestamps, analysis result when available, raw AI response, error details, retry count, and token-truncation metadata.
-
-### Retry failed analysis
-
-```http
-POST /feedback/:id/retry
-```
-
-Only `FAILED` items can be retried. Retrying clears stale analysis data and submits the original feedback for a new analysis attempt.
-
-## Processing lifecycle
-
-```text
-RECEIVED -> ANALYZING -> DONE
-                     -> FAILED -> RECEIVED (manual retry)
-```
-
-Invalid status transitions are rejected. Analysis failures include API errors, timeouts, invalid JSON, and schema validation failures.
-
-## Setup
+With the API running, submit the sample feedback and list the results:
 
 ```bash
-npm install
-cp .env.example .env
+curl -fsS http://127.0.0.1:3000/feedback \
+  -H 'Content-Type: application/json' \
+  -d '{"content":"The export is useful, but please add CSV support."}'
+
+curl -fsS http://127.0.0.1:3000/feedback
 ```
 
-Configure `.env`:
+Repeat the GET request until the item reaches `DONE`.
 
-```env
-PORT=3000
-DATABASE_PATH=./data/feedback.sqlite
-OPENAI_API_KEY=your_api_key
-OPENAI_MODEL=gpt-5-mini
-MAX_ANALYSIS_TOKENS=8000
-```
+## Run locally
 
-Start the server:
+    npm ci
+    cp .env.example .env
+    # Set OPENAI_API_KEY in .env, then start the server
+    npm run dev
 
-```bash
-npm run dev
-```
+The API runs at `http://127.0.0.1:3000` by default. Run `npm test` for tests and `npm run build` to compile.
 
-Run tests and compile the project:
+| Endpoint | What it does |
+| --- | --- |
+| `POST /feedback` | Accepts a JSON body with a non-empty `content` string. |
+| `GET /feedback` | Lists submissions, statuses, and available results. |
+| `POST /feedback/:id/retry` | Requeues an item in `FAILED` status. |
 
-```bash
-npm test
-npm run build
-```
+Run one server per SQLite database. On startup, it requeues pending and interrupted analyses. An interrupted provider request may run again.

@@ -9,8 +9,16 @@ export class AnalysisQueue {
     private readonly analyzer: LlmAnalyzer
   ) {}
 
+  recoverPending(): void {
+    for (const id of this.repository.recoverPendingAnalysis()) {
+      this.enqueue(id);
+    }
+  }
+
   enqueue(id: number): void {
-    this.pending = this.pending.then(() => this.process(id)).catch(() => undefined);
+    this.pending = this.pending.then(() => this.process(id)).catch(() => {
+      console.error(`Could not process feedback ${id} due to a queue or persistence error`);
+    });
   }
 
   private async process(id: number): Promise<void> {
