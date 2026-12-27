@@ -4,15 +4,9 @@ A TypeScript API that turns product feedback into sentiment, feature requests, a
 
 ## Demo
 
-Sample responses shown with selected fields.
-
 **Submit feedback.** The API saves the submission and returns `201 Created` while analysis is queued.
 
 ![POST /feedback returns feedback ID 1 with status RECEIVED](docs/demo/submit.png)
-
-**View the result.** The feedback list includes the structured analysis once the worker finishes.
-
-![GET /feedback returns a completed result with neutral sentiment, a CSV export request, and an actionable insight](docs/demo/result.png)
 
 With the API running, submit the sample feedback and list the results:
 
