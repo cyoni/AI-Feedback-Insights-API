@@ -52,21 +52,6 @@ export class FeedbackRepository {
     return rows.map(toFeedback);
   }
 
-  recoverPendingAnalysis(): number[] {
-    return this.db.transaction(() => {
-      this.db.prepare(`
-        UPDATE feedback
-        SET status = 'RECEIVED', updated_at = ?
-        WHERE status = 'ANALYZING'
-      `).run(new Date().toISOString());
-
-      const pending = this.db.prepare(`
-        SELECT id FROM feedback WHERE status = 'RECEIVED' ORDER BY id
-      `).all() as Array<{ id: number }>;
-      return pending.map(({ id }) => id);
-    }).immediate();
-  }
-
   updateStatus(id: number, status: FeedbackStatus, error: string | null = null): void {
     const current = this.getById(id);
     if (!current) throw new Error(`Feedback ${id} not found`);

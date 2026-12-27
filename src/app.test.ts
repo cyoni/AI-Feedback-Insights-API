@@ -9,7 +9,7 @@ import { OpenAiLlmAnalyzer, truncateTokens } from "./analyzer.js";
 import { assertTransition } from "./state-machine.js";
 import { createApp } from "./app.js";
 import { createDatabase, FeedbackRepository } from "./db.js";
-import { AnalysisQueue } from "./queue.js";
+import { AnalysisWorker } from "./queue.js";
 import { AnalysisMetadata, AnalysisResult, LlmAnalyzer } from "./types.js";
 
 const result: AnalysisResult = {
@@ -38,27 +38,35 @@ class FakeAnalyzer implements LlmAnalyzer {
 
 describe("feedback API", () => {
   let app: ReturnType<typeof createApp> | undefined;
-  let closeDatabase: (() => void) | undefined;
+  let closeDatabase: (() => Promise<void>) | undefined;
   let testDirectory: string | undefined;
 
   afterEach(async () => {
-    closeDatabase?.();
+    await closeDatabase?.();
     if (testDirectory) rmSync(testDirectory, { recursive: true, force: true });
     app = undefined;
     closeDatabase = undefined;
     testDirectory = undefined;
   });
 
-  async function startApi(analyzer: FakeAnalyzer, seed?: (repository: FeedbackRepository) => void) {
+  async function startApi(analyzer: FakeAnalyzer) {
     testDirectory = mkdtempSync(join(tmpdir(), "feedback-api-test-"));
-    const database = createDatabase(join(testDirectory, "feedback.sqlite"));
-    closeDatabase = () => database.close();
+    const databasePath = join(testDirectory, "feedback.sqlite");
+    const database = createDatabase(databasePath);
+    const workerDatabase = createDatabase(databasePath);
+    let pending = Promise.resolve();
+    closeDatabase = async () => {
+      await pending;
+      workerDatabase.close();
+      database.close();
+    };
     const repository = new FeedbackRepository(database);
-    const queue = new AnalysisQueue(repository, analyzer);
-    seed?.(repository);
-    queue.recoverPending();
-    app = createApp(repository, queue);
-    return app;
+    const worker = new AnalysisWorker(new FeedbackRepository(workerDatabase), analyzer);
+    const publish = vi.fn(async (id: number) => {
+      pending = pending.then(() => worker.process(id));
+    });
+    app = createApp(repository, { publish });
+    return { publish, repository, worker };
   }
 
   async function waitForStatus<T extends object>(expected: string): Promise<T> {
@@ -71,27 +79,65 @@ describe("feedback API", () => {
     throw new Error(`Timed out waiting for status ${expected}`);
   }
 
-  it("resumes queued and interrupted feedback on startup", async () => {
+  it("keeps saved feedback available to republish when Kafka is unavailable", async () => {
     const analyzer = new FakeAnalyzer();
-    await startApi(analyzer, (repository) => {
-      repository.create("Waiting feedback");
-      const interrupted = repository.create("Interrupted feedback");
-      repository.updateStatus(interrupted.id, "ANALYZING");
+    const { publish, repository } = await startApi(analyzer);
+    publish.mockRejectedValueOnce(new Error("Kafka unavailable"));
 
-      const failed = repository.create("Failed feedback");
-      repository.updateStatus(failed.id, "ANALYZING");
-      repository.saveFailure(failed.id, "previous failure");
-    });
+    const submission = await request(app!).post("/feedback").send({ content: "Needs CSV export." });
+    expect(submission.status).toBe(503);
+    const id = submission.body.id;
+    expect(repository.getById(id)).toMatchObject({ status: "RECEIVED", content: "Needs CSV export." });
+    expect(analyzer.calls).toBe(0);
 
-    await vi.waitFor(async () => {
-      const response = await request(app!).get("/feedback");
-      expect(response.body).toEqual(expect.arrayContaining([
-        expect.objectContaining({ content: "Waiting feedback", status: "DONE", attempt_count: 1 }),
-        expect.objectContaining({ content: "Interrupted feedback", status: "DONE", attempt_count: 1 }),
-        expect.objectContaining({ content: "Failed feedback", status: "FAILED", attempt_count: 1 })
-      ]));
-    });
-    expect(analyzer.calls).toBe(2);
+    const recovery = await request(app!).post(`/feedback/${id}/republish`);
+    expect(recovery.status).toBe(202);
+    expect(recovery.body.id).toBe(id);
+    await waitForStatus("DONE");
+
+    const duplicate = await request(app!).post(`/feedback/${id}/republish`);
+    expect(duplicate.status).toBe(409);
+    expect(repository.list()).toHaveLength(1);
+  });
+
+  it("waits for Kafka acknowledgement before returning a successful submission", async () => {
+    const { publish } = await startApi(new FakeAnalyzer());
+    let acknowledge!: () => void;
+    publish.mockImplementationOnce(() => new Promise<void>((resolve) => {
+      acknowledge = resolve;
+    }));
+    const complete = vi.fn();
+    const response = request(app!).post("/feedback").send({ content: "Needs CSV export." }).then(complete);
+    try {
+      await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
+      expect(complete).not.toHaveBeenCalled();
+    } finally {
+      acknowledge?.();
+    }
+    await response;
+    expect(complete.mock.calls[0]?.[0].status).toBe(201);
+  });
+
+  it("skips completed messages delivered again by Kafka", async () => {
+    const analyzer = new FakeAnalyzer();
+    const { repository, worker } = await startApi(analyzer);
+    const feedback = repository.create("Run once");
+    await worker.process(feedback.id);
+    await worker.process(feedback.id);
+
+    expect(analyzer.calls).toBe(1);
+    expect(repository.getById(feedback.id)).toMatchObject({ status: "DONE", attempt_count: 1 });
+  });
+
+  it("resumes an interrupted analysis when Kafka redelivers the message", async () => {
+    const analyzer = new FakeAnalyzer();
+    const { repository, worker } = await startApi(analyzer);
+    const feedback = repository.create("Resume this feedback");
+    repository.updateStatus(feedback.id, "ANALYZING");
+
+    await worker.process(feedback.id);
+
+    expect(repository.getById(feedback.id)).toMatchObject({ status: "DONE", attempt_count: 1 });
   });
 
   it("rejects empty feedback", async () => {
@@ -152,6 +198,27 @@ describe("feedback API", () => {
     const completed = await waitForStatus<{ attempt_count: number }>("DONE");
     expect(completed.attempt_count).toBe(2);
     expect(analyzer.calls).toBe(2);
+  });
+
+  it("allows a failed retry publish to be recovered through republish", async () => {
+    const analyzer = new FakeAnalyzer();
+    analyzer.shouldFail = true;
+    const { publish, repository } = await startApi(analyzer);
+    const submission = await request(app!).post("/feedback").send({ content: "Try again." });
+    const id = submission.body.id;
+    await waitForStatus("FAILED");
+
+    analyzer.shouldFail = false;
+    publish.mockRejectedValueOnce(new Error("Kafka unavailable"));
+    const retry = await request(app!).post(`/feedback/${id}/retry`);
+    expect(retry.status).toBe(503);
+    expect(retry.body.id).toBe(id);
+    expect(repository.getById(id)?.status).toBe("RECEIVED");
+
+    const recovery = await request(app!).post(`/feedback/${id}/republish`);
+    expect(recovery.status).toBe(202);
+    await waitForStatus("DONE");
+    expect(repository.getById(id)?.attempt_count).toBe(2);
   });
 
   it("clears stale analysis data when retrying", async () => {

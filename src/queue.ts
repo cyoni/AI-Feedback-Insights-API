@@ -1,38 +1,29 @@
 import { FeedbackRepository } from "./db.js";
 import { LlmAnalyzer } from "./types.js";
 
-export class AnalysisQueue {
-  private pending = Promise.resolve();
-
+export class AnalysisWorker {
   constructor(
     private readonly repository: FeedbackRepository,
     private readonly analyzer: LlmAnalyzer
   ) {}
 
-  recoverPending(): void {
-    for (const id of this.repository.recoverPendingAnalysis()) {
-      this.enqueue(id);
-    }
-  }
-
-  enqueue(id: number): void {
-    this.pending = this.pending.then(() => this.process(id)).catch(() => {
-      console.error(`Could not process feedback ${id} due to a queue or persistence error`);
-    });
-  }
-
-  private async process(id: number): Promise<void> {
-    this.repository.updateStatus(id, "ANALYZING");
+  async process(id: number): Promise<void> {
     const feedback = this.repository.getById(id);
-    if (!feedback) return;
+    if (!feedback || feedback.status === "DONE" || feedback.status === "FAILED") return;
 
-    try {
-      const analysis = await this.analyzer.analyze(feedback.content);
-      this.repository.saveAnalysis(id, analysis.rawResponse, analysis.result, analysis.metadata);
-    } catch (error) {
+    if (feedback.status === "RECEIVED") {
+      this.repository.updateStatus(id, "ANALYZING");
+    }
+
+    const analysis = await this.analyzer.analyze(feedback.content).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : "Unknown analysis failure";
       const rawResponse = error instanceof AnalysisValidationError ? error.rawResponse : null;
       this.repository.saveFailure(id, message, rawResponse);
+      return null;
+    });
+
+    if (analysis) {
+      this.repository.saveAnalysis(id, analysis.rawResponse, analysis.result, analysis.metadata);
     }
   }
 }
