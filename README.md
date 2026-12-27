@@ -1,10 +1,10 @@
 # Feedback Insights API
 
-Uses OpenAI to classify product feedback, identify feature requests, and suggest next steps.
+Feedback Insights is a backend service for collecting and analyzing product feedback. It uses OpenAI to summarize sentiment, extract feature requests, and suggest next steps.
 
 ## Demo
 
-**Submit feedback.** The API saves the submission and returns `201 Created` while analysis is queued.
+**Submit feedback.** A finance team requests a tax column in its invoice export. The API returns `201 Created` and queues the submission for analysis.
 
 ![POST /feedback returns feedback ID 1 with status RECEIVED](docs/demo/submit.png)
 
@@ -13,7 +13,7 @@ With the API running, submit the sample feedback and list the results:
 ```bash
 curl -fsS http://127.0.0.1:3000/feedback \
   -H 'Content-Type: application/json' \
-  -d '{"content":"The export is useful, but please add CSV support."}'
+  -d '{"content":"Our finance team exports invoices every month, but the CSV omits the tax amount. Please add a tax column so we can reconcile invoices without opening each one."}'
 
 curl -fsS http://127.0.0.1:3000/feedback
 ```
