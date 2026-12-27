@@ -2,6 +2,24 @@
 
 Feedback Insights is a backend service for collecting and analyzing product feedback. It uses OpenAI to summarize sentiment, extract feature requests, and suggest next steps.
 
+## Architecture
+
+The HTTP API and the Kafka consumer run as separate processes on the same host and share the SQLite file configured by `DATABASE_PATH`. Run one worker against this database and Kafka topic.
+
+```mermaid
+flowchart LR
+    Client["Client"] -->|"Submit or list feedback"| API["HTTP API"]
+    API -->|"Save feedback or read results"| DB[("SQLite · shared local file")]
+    API -->|"Publish feedback ID after saving"| Kafka["Kafka · feedback.received"]
+    Kafka -->|"Deliver analysis job"| Worker["Consumer worker"]
+    Worker -->|"Load feedback and save result"| DB
+    Worker -->|"Analyze feedback"| OpenAI["OpenAI"]
+```
+
+The API returns `201 Created` after Kafka acknowledges a submission. The worker saves the analysis or failure before KafkaJS marks the message processed. If Kafka redelivers a completed job, the worker skips it.
+
+If publishing fails after the SQLite write, the API returns `503` with the saved feedback ID. Once Kafka is available, call `POST /feedback/:id/republish` with that ID. The same endpoint can recover a saved `RECEIVED` item if the API stopped before it could publish.
+
 ## Demo
 
 **Submit feedback.** A finance team requests a tax column in its invoice export. The API returns `201 Created` and queues the submission for analysis.
@@ -62,21 +80,3 @@ The API runs at `http://127.0.0.1:3000` by default. Run `npm test` for tests and
 | `GET /feedback` | Lists submissions, statuses, and available results. |
 | `POST /feedback/:id/retry` | Requeues an item in `FAILED` status. |
 | `POST /feedback/:id/republish` | Publishes a job for a saved item in `RECEIVED` status. |
-
-## Architecture
-
-The HTTP API and the Kafka consumer run as separate processes on the same host and share the SQLite file configured by `DATABASE_PATH`. Run one worker against this database and Kafka topic.
-
-```mermaid
-flowchart LR
-    Client["Client"] -->|"Submit or list feedback"| API["HTTP API"]
-    API -->|"Save feedback or read results"| DB[("SQLite · shared local file")]
-    API -->|"Publish feedback ID after saving"| Kafka["Kafka · feedback.received"]
-    Kafka -->|"Deliver analysis job"| Worker["Consumer worker"]
-    Worker -->|"Load feedback and save result"| DB
-    Worker -->|"Analyze feedback"| OpenAI["OpenAI"]
-```
-
-The API returns `201 Created` after Kafka acknowledges a submission. The worker saves the analysis or failure before KafkaJS marks the message processed. If Kafka redelivers a completed job, the worker skips it.
-
-If publishing fails after the SQLite write, the API returns `503` with the saved feedback ID. Once Kafka is available, call `POST /feedback/:id/republish` with that ID. The same endpoint can recover a saved `RECEIVED` item if the API stopped before it could publish.
